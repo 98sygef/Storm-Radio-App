@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mobile & PC Radio Transceiver</title>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #1e222b;
+            --panel-color: #2c313c;
+            --accent-color: #e06c75;
+            --green-glow: #98c379;
+            --text-color: #abb2bf;
+        }
+
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: 'Courier New', Courier, monospace;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            box-sizing: border-box;
+        }
+
+        .radio-container {
+            background-color: var(--panel-color);
+            width: 100%;
+            max-width: 450px;
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            border: 4px solid #3e4452;
+        }
+
+        h1 {
+            text-align: center;
+            margin-top: 0;
+            color: #fff;
+            letter-spacing: 2px;
+            font-size: 1.5rem;
+            border-bottom: 2px solid #3e4452;
+            padding-bottom: 10px;
+        }
+
+        .section {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+            font-size: 0.9rem;
+        }
+
+        .id-display {
+            background-color: #121417;
+            padding: 12px;
+            border-radius: 6px;
+            text-align: center;
+            font-size: 1.2rem;
+            color: var(--green-glow);
+            font-weight: bold;
+            letter-spacing: 1px;
+            border: 1px solid #3e4452;
+            word-break: break-all;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            padding: 12px;
+            background-color: #121417;
+            border: 2px solid #3e4452;
+            color: #fff;
+            border-radius: 6px;
+            font-size: 1rem;
+            box-sizing: border-box;
+            font-family: inherit;
+        }
+
+        input[type="text"]:focus {
+            outline: none;
+            border-color: var(--accent-color);
+        }
+
+        .booster-container {
+            background-color: #121417;
+            padding: 15px;
+            border-radius: 6px;
+            border: 1px solid #3e4452;
+        }
+
+        .slider-header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+        }
+
+        input[type="range"] {
+            width: 100%;
+            accent-color: var(--accent-color);
+            cursor: pointer;
+        }
+
+        .btn {
+            width: 100%;
+            padding: 14px;
+            border: none;
+            border-radius: 6px;
+            font-size: 1rem;
+            font-weight: bold;
+            cursor: pointer;
+            font-family: inherit;
+            transition: background 0.2s;
+            margin-top: 10px;
+        }
+
+        .btn-connect {
+            background-color: var(--accent-color);
+            color: #fff;
+        }
+
+        .btn-activate {
+            background-color: #61afef;
+            color: #1e222b;
+        }
+
+        .controls {
+            display: flex;
+            gap: 15px;
+            margin-top: 25px;
+        }
+
+        .btn-toggle {
+            flex: 1;
+            background-color: #4b5263;
+            color: white;
+        }
+
+        .btn-toggle.active {
+            background-color: var(--green-glow);
+            color: #1e222b;
+            box-shadow: 0 0 10px rgba(152, 195, 121, 0.5);
+        }
+
+        .status {
+            text-align: center;
+            font-size: 0.85rem;
+            color: #5c6370;
+            margin-top: 15px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+<div class="radio-container">
+    <h1>VHF TRANSCEIVER</h1>
+    
+    <div class="section">
+        <label>YOUR RADIO ID:</label>
+        <div id="my-id" class="id-display">Connecting to network...</div>
+    </div>
+
+    <div class="section" id="activation-wrapper">
+        <button class="btn btn-activate" id="activate-btn">1. ACTIVATE AUDIO & MIC</button>
+    </div>
+
+    <div class="section">
+        <label>CONNECT TO CHANNEL (PEER ID):</label>
+        <input type="text" id="remote-id" placeholder="Paste frequency/ID here...">
+        <button class="btn btn-connect" id="connect-btn" disabled>2. TUNE IN</button>
+    </div>
+
+    <div class="section">
+        <div class="booster-container">
+            <div class="slider-header">
+                <label style="margin: 0;">MIC GAIN BOOSTER:</label>
+                <span id="boost-val" style="color: var(--accent-color); font-weight: bold;">1.0x (Normal)</span>
+            </div>
+            <input type="range" id="booster-slider" min="1.0" max="4.0" step="0.1" value="1.0" disabled>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button class="btn btn-toggle" id="mic-btn" disabled>MIC: OFF</button>
+    </div>
+
+    <div class="status" id="status-text">Awaiting network ID link...</div>
+</div>
+
+<script>
+    let peer;
+    let myId;
+    let localStream;
+    let currentCall;
+
+    let audioCtx;
+    let mediaStreamSource;
+    let micBoostNode;      
+    let biquadFilter;
+    let waveShaper;
+    let staticNode;
+    let destinationStream;
+
+    const myIdDisplay = document.getElementById('my-id');
+    const remoteIdInput = document.getElementById('remote-id');
+    const connectBtn = document.getElementById('connect-btn');
+    const activateBtn = document.getElementById('activate-btn');
+    const micBtn = document.getElementById('mic-btn');
+    const boosterSlider = document.getElementById('booster-slider');
+    const boostValDisplay = document.getElementById('boost-val');
+    const statusText = document.getElementById('status-text');
+
+    peer = new Peer();
+
+    peer.on('open', (id) => {
+        myId = id;
+        myIdDisplay.innerText = id;
+        statusText.innerText = "Network ready. Tap 'Activate Audio & Mic' to begin.";
+    });
+
+    peer.on('error', (err) => {
+        console.error("PeerJS Connection Error:", err);
+        statusText.innerText = "Network Error: " + err.type;
+    });
+
+    activateBtn.addEventListener('click', async () => {
+        statusText.innerText = "Requesting hardware permissions...";
+        try {
+            localStream = await navigator.mediaDevices.getUserMedia({ 
+                audio: {
+                    echoCancellation: false, 
+                    noiseSuppression: false
+                }, 
+                video: false 
+            });
+            
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            mediaStreamSource = audioCtx.createMediaStreamSource(localStream);
+            
+            micBoostNode = audioCtx.createGain();
+            micBoostNode.gain.value = 1.0;
+
+            biquadFilter = audioCtx.createBiquadFilter();
+            biquadFilter.type = "bandpass";
+            biquadFilter.frequency.value = 1200; 
+            biquadFilter.Q.value = 2.0;
+
+            waveShaper = audioCtx.createWaveShaper();
+            waveShaper.curve = makeDistortionCurve(40);
+            waveShaper.oversample = '4x';
+
+            staticNode = audioCtx.createBufferSource();
+            let bufferSize = audioCtx.sampleRate * 2;
+            let noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            let output = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                output[i] = Math.random() * 2.0 - 1.0;
+            }
+            staticNode.buffer = noiseBuffer;
+            staticNode.loop = true;
+
+            let staticGain = audioCtx.createGain();
+            staticGain.gain.value = 0.015; 
+            staticNode.connect(staticGain);
+
+            destinationStream = audioCtx.createMediaStreamDestination();
+
+            mediaStreamSource.connect(micBoostNode);
+            micBoostNode.connect(biquadFilter);
+            biquadFilter.connect(waveShaper);
+            waveShaper.connect(destinationStream);
+            staticGain.connect(destinationStream);
+            staticNode.start();
+
+            localStream.getAudioTracks()[0].enabled = false;
+            
+            connectBtn.disabled = false;
+            micBtn.disabled = false;
+            boosterSlider.disabled = false;
+            
+            document.getElementById('activation-wrapper').style.display = 'none';
+            statusText.innerText = "System online. Ready to transmit/receive.";
+
+        } catch (err) {
+            console.error("Hardware initialization failed:", err);
+            statusText.innerText = "Failed. Ensure you are running on an HTTPS:// secure context.";
+        }
+    });
+
+    function makeDistortionCurve(amount) {
+        let k = typeof amount === 'number' ? amount : 50,
+            n_samples = 44100,
+            curve = new Float32Array(n_samples),
+            deg = Math.PI / 180,
+            i = 0,
+            x;
+        for ( ; i < n_samples; ++i ) {
+            x = (i * 2) / n_samples - 1;
+            curve[i] = ( 3 + k ) * x * 20 * deg / ( Math.PI + k * Math.abs(x) );
+        }
+        return curve;
+    }
+
+    boosterSlider.addEventListener('input', (e) => {
+        const value = parseFloat(e.target.value);
+        if (micBoostNode) {
+            micBoostNode.gain.setValueAtTime(value, audioCtx.currentTime);
+        }
+        boostValDisplay.innerText = value === 1.0 ? "1.0x (Normal)" : `${value}x Boosted`;
+    });
+
+    micBtn.addEventListener('click', () => {
+        if (!localStream) return;
+        const audioTrack = localStream.getAudioTracks()[0];
+        audioTrack.enabled = !audioTrack.enabled;
+
+        if (audioTrack.enabled) {
+            micBtn.classList.add('active');
+            micBtn.innerText = "MIC: TRANSMITTING";
+            if(audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        } else {
+            micBtn.classList.remove('active');
+            micBtn.innerText = "MIC: OFF";
+        }
+    });
+
+    connectBtn.addEventListener('click', () => {
+        const remoteId = remoteIdInput.value.trim();
+        if (!remoteId) return alert("Please paste a valid Radio ID.");
+        statusText.innerText = `Connecting to: ${remoteId}...`;
+        const call = peer.call(remoteId, destinationStream.stream);
+        handleCall(call);
+    });
+
+    peer.on('call', (call) => {
+        statusText.innerText = "Incoming signal detected...";
+        if(!destinationStream) {
+            statusText.innerText = "Tap 'Activate Audio & Mic' to accept incoming call!";
+            return;
+        }
+        call.answer(destinationStream.stream);
+        handleCall(call);
+    });
+
+    function handleCall(call) {
+        currentCall = call;
+        call.on('stream', (remoteAudioStream) => {
+            statusText.innerText = "Connected! Over and out.";
+            
+            let audioElem = document.getElementById('remoteAudio');
+            if (!audioElem) {
+                audioElem = document.createElement('audio');
+                audioElem.id = 'remoteAudio';
+                audioElem.setAttribute('playsinline', ''); 
+                audioElem.autoplay = true;
+                document.body.appendChild(audioElem);
+            }
+            audioElem.srcObject = remoteAudioStream;
+        });
+    }
+</script>
+</body>
+</html>
